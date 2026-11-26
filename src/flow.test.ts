@@ -57,7 +57,7 @@ describe("apply flow", () => {
     { id: "header", nodes: [{ tag: "h1", role: "name", text: "Rajesh" }, { tag: "p", role: "headline", text: "Java Developer" }] },
     { id: "experience", nodes: [{ tag: "ul", children: [{ tag: "li", text: "Built APIs" }] }] },
   ] };
-  const myResume = { id: RESUME, title: "My resume", data: { sections: [] }, document, templateId: "classic", pageSize: "A4" };
+  const myResume = { id: RESUME, title: "My resume", data: { sections: [] }, document, templateId: "standard", pageSize: "A4" };
 
   it("creates the assistant's resume from the user's resume the first time, leaving the user's resume alone", async () => {
     let created: Record<string, unknown> = {};
@@ -81,7 +81,7 @@ describe("apply flow", () => {
     expect(result.drive).toMatchObject({ driveDocumentId: DRIVE_DOC, link: NEW_LINK });
     expect(upload).toMatchObject({ resumeId: AI_RESUME, fileName: "Resume - Mecntech" });
     expect(JSON.stringify(upload.document)).toContain("Built REST APIs with Spring Boot");
-    expect(created).toMatchObject({ title: "Resume", templateId: "classic", pageSize: "A4" });
+    expect(created).toMatchObject({ title: "Resume", templateId: "standard", pageSize: "A4" });
     expect(JSON.stringify(created.document)).toContain("Built REST APIs with Spring Boot");
     expect(JSON.stringify(created.document)).toContain("font-weight");
     expect(calls.some((call) => call.startsWith(`PUT /resumes/${RESUME}`) || call.startsWith("PUT /resumes/x") || call.includes("/versions"))).toBe(false);

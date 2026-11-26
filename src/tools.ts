@@ -153,15 +153,15 @@ export function registerTools(server: McpServer, context: ToolContext) {
     async () => call(() => context.backend.request("/health", { headers: { Authorization: "" } })));
   server.registerTool("get_resume_schema", { description: "Return CareerPilot's canonical resume JSON schema." },
     async () => call(() => context.backend.request("/resumes/schema")));
-  server.registerTool("get_resume_templates", { description: "List available CareerPilot resume templates." },
+  server.registerTool("get_resume_templates", { description: "List the resume templates (id, name, description). Pass an id as templateId to create_resume_draft or preview_resume to choose the resume's look; the content stays the same." },
     async () => call(() => context.backend.request("/resumes/templates")));
   server.registerTool("list_my_resumes", { description: "List only the authenticated user's resumes." },
     async () => call(() => context.backend.request("/resumes")));
   server.registerTool("get_resume_details", { description: "Retrieve an owned resume by id.", inputSchema: { resumeId: id } },
     async ({ resumeId }: { resumeId: string }) => call(() => context.backend.request(`/resumes/${resumeId}`)));
-  server.registerTool("create_resume_draft", { description: "Validate and save a resume draft using the existing CareerPilot resume engine.", inputSchema: resumeInput.shape },
+  server.registerTool("create_resume_draft", { description: "Validate and save a resume draft using the existing CareerPilot resume engine. Resume templates (templateId): \"standard\" (Jake's Resume, serif, the default), \"fresher\" (students and new graduates), \"awesome\" (sans-serif, red titles, experienced engineers), \"blue\" (sans-serif, blue titles). Call get_resume_templates for the current list. Leave templateId out for the default.", inputSchema: resumeInput.shape },
     async (input: z.infer<typeof resumeInput>) => call(() => context.backend.request("/resumes", { method: "POST", body: JSON.stringify(input) })));
-  server.registerTool("preview_resume", { description: "Render a resume through CareerPilot's existing preview renderer.", inputSchema: renderInput.shape },
+  server.registerTool("preview_resume", { description: "Render a resume through CareerPilot's existing preview renderer, in the template named by templateId (see get_resume_templates).", inputSchema: renderInput.shape },
     async (input: z.infer<typeof renderInput>) => call(() => context.backend.request("/resumes/render/pages", { method: "POST", body: JSON.stringify(input) })));
   server.registerTool("tailor_resume_for_job", { description: `Step 1 of tailoring: fetch one of the user's own resumes (the source, never "${AI_RESUME_TITLE}") with a job (a saved jobId or a pasted jobDescription) and the rules for rewriting it. Then write the tailoring and save it with save_tailored_resume. Saves nothing.`, inputSchema: { resumeId: id, jobId: z.string().uuid().nullish(), jobDescription: z.string().trim().max(20_000).nullish() }, annotations: { readOnlyHint: true } },
     async ({ resumeId, jobId, jobDescription }: { resumeId: string; jobId?: string | null; jobDescription?: string | null }) => call(async () => {
