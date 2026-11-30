@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { BackendClient } from "./backend.js";
 import { editableBlocks, type TextEdit } from "./document-edits.js";
-import { AI_RESUME_TITLE, saveTailoredResume, sourceResume, type Resume } from "./ai-resume.js";
+import { AI_RESUME_TITLE, resumeDocument, saveTailoredResume, sourceResume, type Resume } from "./ai-resume.js";
 
 export const id = z.string().uuid();
 const JOB_STATUSES = ["SAVED", "TO_REVIEW", "PREPARING", "APPLIED", "INTERVIEW", "OFFER", "REJECTED", "CLOSED"] as const;
@@ -170,35 +170,25 @@ export function registerTools(server: McpServer, context: ToolContext) {
       const jobInfo = job ? { title: job.title, company: job.company, location: job.location, description: job.description ?? jobDescription ?? null } : { description: jobDescription };
       const resume = await sourceResume(context.backend, resumeId);
       const saving = `Save with save_tailored_resume (resumeId = this source). It rewrites the assistant's own resume "${AI_RESUME_TITLE}" from this one; the user's resume never changes.`;
-      if (resume.document) {
-        // Edited as a document: tailor its own text so layout, links and styling survive
-        return {
-          resume: { id: resume.id, title: resume.title, mode: "document", textBlocks: editableBlocks(resume.document) },
-          job: jobInfo,
-          untrusted: UNTRUSTED_JOB_TEXT,
-          rules: [
-            "Pass `edits`: [{ path, text }] for only the blocks you change, using paths from textBlocks. Do not send `data`.",
-            "Allowed: reword the headline, summary, bullets and skill lines toward the job's language, using only facts already in the resume.",
-            "Not allowed: new jobs, projects, employers, dates, skills, tools, metrics or claims. The name, contact details, links and dates are locked.",
-            saving,
-          ],
-        };
-      }
+      // Every resume is tailored as text edits on the document it prints as (built from the form when it has none),
+      // so layout, links and styling survive and nothing the assistant leaves out is lost
+      const document = await resumeDocument(context.backend, resume);
       return {
-        resume: { ...resume, mode: "form" },
+        resume: { id: resume.id, title: resume.title, mode: "document", textBlocks: editableBlocks(document) },
         job: jobInfo,
         untrusted: UNTRUSTED_JOB_TEXT,
         rules: [
-          "Pass the full resume `data` object in the same format, keeping every section and entry id.",
-          "Allowed: reword the headline, summary, descriptions and bullets toward the job's language; reorder sections, bullets and skills; hide irrelevant items with visible: false.",
-          "Not allowed: new jobs, schools or projects; changed titles, employers or dates; skills, tools, metrics or claims that are not in the original resume.",
+          "Tailor the whole resume, not just the headline: go through every textBlock (summary, each entry's bullets and descriptions, skill lines) and reword the ones that can match the job's language and priorities.",
+          "Pass `edits`: [{ path, text }] for only the blocks you change, using paths from textBlocks. Blocks you leave out stay as they are.",
+          "Allowed: reword the headline, summary, bullets, descriptions and skill lines toward the job's language, using only facts already in the resume; reorder skills within a line.",
+          "Not allowed: new jobs, projects, employers, dates, skills, tools, metrics or claims. The name, contact details, links, employers and dates are locked.",
           saving,
         ],
       };
     }));
-  server.registerTool("save_tailored_resume", { description: `Step 2 of tailoring: rebuild the assistant's own resume "${AI_RESUME_TITLE}" from the source resume plus this job's tailoring (created the first time, reused after). The user's resume is never changed. For mode "document" pass \`edits\` ([{ path, text }] from textBlocks); for mode "form" pass the full \`data\`. Checked against the source: no new jobs, employers, dates or skills. Then saves it as a PDF to the user's Google Drive and returns driveDocumentId and its link (use driveDocumentId in prepare_application_email), plus the changes to show the user.`, inputSchema: { resumeId: id, jobId: z.string().uuid().nullish(), edits: z.array(z.object({ path: z.string().max(200), text: z.string().max(2000) })).max(200).nullish(), data: z.record(z.unknown()).nullish() } },
-    async ({ resumeId, jobId, edits, data }: { resumeId: string; jobId?: string | null; edits?: TextEdit[] | null; data?: Record<string, unknown> | null }) => call(async () => {
-      const saved = await saveTailoredResume(context.backend, resumeId, { edits, data });
+  server.registerTool("save_tailored_resume", { description: `Step 2 of tailoring: rebuild the assistant's own resume "${AI_RESUME_TITLE}" from the source resume plus this job's tailoring (created the first time, reused after). The user's resume is never changed. Pass \`edits\` ([{ path, text }] from textBlocks); every block not edited stays as it is. Checked against the source: no new jobs, employers, dates or skills. Then saves it as a PDF to the user's Google Drive and returns driveDocumentId and its link (use driveDocumentId in prepare_application_email), plus the changes to show the user.`, inputSchema: { resumeId: id, jobId: z.string().uuid().nullish(), edits: z.array(z.object({ path: z.string().max(200), text: z.string().max(2000) })).max(200).nullish() } },
+    async ({ resumeId, jobId, edits }: { resumeId: string; jobId?: string | null; edits?: TextEdit[] | null }) => call(async () => {
+      const saved = await saveTailoredResume(context.backend, resumeId, edits);
       const result = { tailoredResumeId: saved.resume.id, title: saved.resume.title, created: saved.created, sourceResumeId: resumeId, changes: saved.changes };
       const drive = await context.backend.request<DriveStatus>("/drive/status");
       if (!drive.connected) {

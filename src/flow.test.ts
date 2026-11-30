@@ -106,6 +106,76 @@ describe("apply flow", () => {
     expect(updated.title).toBe("Applications");
   });
 
+  // A resume made in the form editor (or from a template) has no document: the backend builds one from the form
+  const formResume = { id: RESUME, title: "My resume", data: resumeData, document: null, templateId: "fresher", pageSize: "A4" };
+  const generated = { schemaVersion: 3, document: "resume", preset: "fresher", sections: [
+    { id: "header", nodes: [
+      { tag: "h1", class: "name header", role: "name", text: "Your Name" },
+      { tag: "p", class: "headline header", role: "headline", text: "Developer" },
+    ] },
+    { id: "s1", nodes: [
+      { tag: "h2", class: "section-title", role: "section-title", text: "Experience" },
+      { tag: "div", class: "entry first", role: "entry", children: [
+        { tag: "div", class: "entry-head", children: [
+          { tag: "div", class: "entry-main", children: [
+            { tag: "h3", class: "entry-title", role: "entry-title", children: [{ tag: "span", text: "Developer" }] },
+            { tag: "p", class: "entry-subtitle", role: "organization", text: "Acme" },
+          ] },
+          { tag: "p", class: "entry-dates", role: "date", text: "2023 – Present" },
+        ] },
+        { tag: "ul", class: "entry-highlights", children: [{ tag: "li", role: "bullet", html: "Built APIs" }, { tag: "li", role: "bullet", html: "Fixed bugs" }] },
+      ] },
+    ] },
+    { id: "skills", nodes: [
+      { tag: "h2", class: "section-title", role: "section-title", text: "Skills" },
+      { tag: "p", class: "skill first", role: "skill-group", children: [
+        { tag: "span", class: "skill-name", text: "Backend:" }, { tag: "span", text: " Java, Spring Boot" },
+      ] },
+    ] },
+  ] };
+
+  it("tailors a form resume through its generated document, keeping every section, entry and bullet", async () => {
+    let created: Record<string, unknown> = {};
+    let built: Record<string, unknown> = {};
+    const { tool } = await connect({
+      [`GET /resumes/${RESUME}`]: () => formResume,
+      "POST /resumes/document": (body) => { built = body as Record<string, unknown>; return generated; },
+      "GET /resumes": () => [{ id: RESUME, title: "My resume", aiCopy: false }],
+      "PUT /resumes/ai-copy": (body) => { created = body as Record<string, unknown>; return { id: AI_RESUME, aiCopy: true, ...created }; },
+      "GET /drive/status": () => ({ ...driveReady, connected: false }),
+    });
+    const tailoring = (await tool("tailor_resume_for_job", { resumeId: RESUME, jobDescription: "Spring Boot microservices" })).value;
+    expect(built).toMatchObject({ templateId: "fresher", pageSize: "A4", data: resumeData });
+    expect(tailoring.resume.mode).toBe("document");
+    // The bullets and skill line are offered; the employer, role and dates are not
+    expect(tailoring.resume.textBlocks.map((b: { content: string }) => b.content)).toEqual(["Developer", "Built APIs", "Fixed bugs", " Java, Spring Boot"]);
+
+    // Only the headline edited: the rest of the resume is still there
+    const result = (await tool("save_tailored_resume", { resumeId: RESUME, edits: [
+      { path: "header/1", text: "Backend Developer · Spring Boot" },
+      { path: "s1/1.1.0", text: "Built <b>Spring Boot</b> REST APIs" },
+    ] })).value;
+    expect(result.changes).toHaveLength(2);
+    const saved = JSON.stringify(created.document);
+    for (const text of ["Backend Developer · Spring Boot", "Built <b>Spring Boot</b> REST APIs", "Fixed bugs", "Acme", "2023 – Present", "Java, Spring Boot"]) {
+      expect(saved).toContain(text);
+    }
+    expect(created).toMatchObject({ templateId: "fresher", data: resumeData });
+  });
+
+  it("refuses a form resume tailoring that rewrites the employer or adds skills", async () => {
+    const { tool } = await connect({
+      [`GET /resumes/${RESUME}`]: () => formResume,
+      "POST /resumes/document": () => generated,
+    });
+    const result = await tool("save_tailored_resume", { resumeId: RESUME, edits: [
+      { path: "s1/1.0.0.1", text: "Google" },
+      { path: "skills/1.1", text: " Java, Spring Boot, Kubernetes" },
+    ] });
+    expect(result.error).toBe(true);
+    expect(result.value).toMatch(/s1\/1\.0\.0\.1[\s\S]*kubernetes/);
+  });
+
   it("refuses to tailor from the assistant's own resume", async () => {
     const { tool } = await connect({
       [`GET /resumes/${AI_RESUME}`]: () => ({ ...myResume, id: AI_RESUME, title: "Applications", aiCopy: true }),
