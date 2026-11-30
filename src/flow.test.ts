@@ -96,13 +96,16 @@ describe("apply flow", () => {
       "PUT /resumes/ai-copy": (body) => { updated = body as Record<string, unknown>; return { id: AI_RESUME, aiCopy: true, ...updated }; },
       "GET /drive/status": () => ({ ...driveReady, connected: false }),
     });
-    const result = (await tool("save_tailored_resume", { resumeId: RESUME, edits: [{ path: "header/1", text: "Full Stack Developer" }] })).value;
+    const result = (await tool("save_tailored_resume", { resumeId: RESUME, edits: [
+      { path: "header/1", text: "Full Stack Developer" },
+      { path: "experience/0.0", text: "Built REST APIs for the web app" },
+    ] })).value;
     expect(result).toMatchObject({ tailoredResumeId: AI_RESUME, created: false, drive: null });
     expect(result.note).toMatch(/Google Drive/);
     expect(calls).not.toContain("POST /resumes/render/drive");
     // Only this job's edit: the previous tailoring isn't carried over
     expect(JSON.stringify(updated.document)).toContain("Full Stack Developer");
-    expect(JSON.stringify(updated.document)).toContain("Built APIs");
+    expect(JSON.stringify(updated.document)).toContain("Built REST APIs for the web app");
     expect(updated.title).toBe("Applications");
   });
 
@@ -150,14 +153,21 @@ describe("apply flow", () => {
     // The bullets and skill line are offered; the employer, role and dates are not
     expect(tailoring.resume.textBlocks.map((b: { content: string }) => b.content)).toEqual(["Developer", "Built APIs", "Fixed bugs", " Java, Spring Boot"]);
 
-    // Only the headline edited: the rest of the resume is still there
+    // A headline-only tailoring is refused, naming the blocks still to tailor
+    const headerOnly = await tool("save_tailored_resume", { resumeId: RESUME, edits: [{ path: "header/1", text: "Backend Developer" }] });
+    expect(headerOnly.error).toBe(true);
+    expect(headerOnly.value).toMatch(/Only 0 of 3 blocks below the header[\s\S]*s1\/1\.1\.0[\s\S]*skills\/1\.1/);
+    expect(created).toEqual({});
+
     const result = (await tool("save_tailored_resume", { resumeId: RESUME, edits: [
       { path: "header/1", text: "Backend Developer · Spring Boot" },
       { path: "s1/1.1.0", text: "Built <b>Spring Boot</b> REST APIs" },
+      { path: "s1/1.1.1", text: "Fixed production bugs in microservices" },
+      { path: "skills/1.1", text: " Spring Boot, Java" },
     ] })).value;
-    expect(result.changes).toHaveLength(2);
+    expect(result.changes).toHaveLength(4);
     const saved = JSON.stringify(created.document);
-    for (const text of ["Backend Developer · Spring Boot", "Built <b>Spring Boot</b> REST APIs", "Fixed bugs", "Acme", "2023 – Present", "Java, Spring Boot"]) {
+    for (const text of ["Backend Developer · Spring Boot", "Built <b>Spring Boot</b> REST APIs", "Fixed production bugs", "Acme", "2023 – Present", "Spring Boot, Java"]) {
       expect(saved).toContain(text);
     }
     expect(created).toMatchObject({ templateId: "fresher", data: resumeData });

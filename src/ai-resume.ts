@@ -51,6 +51,7 @@ export async function saveTailoredResume(backend: BackendClient, sourceId: strin
   if (!edits?.length) throw new Error("Pass `edits`: [{ path, text }] with paths from tailor_resume_for_job.");
   const original = await resumeDocument(backend, source);
   const document = applyEdits(original, edits);
+  requireBodyTailoring(original, document);
   // The form copy rides along unchanged: a resume with a document prints its document
   const content = { data: source.data, document };
   const before = new Map(editableBlocks(original).map((block) => [block.path, block.content]));
@@ -63,4 +64,28 @@ export async function saveTailoredResume(backend: BackendClient, sourceId: strin
   const body = JSON.stringify({ title: existing?.title ?? AI_RESUME_TITLE, templateId: source.templateId, pageSize: source.pageSize, ...content });
   const resume = await backend.request<Resume>("/resumes/ai-copy", { method: "PUT", body });
   return { resume, created: !existing, changes };
+}
+
+/** At least this many blocks below the header must change (or all of them, when the resume has fewer). */
+const MIN_BODY_EDITS = 3;
+
+/**
+ * Refuses a tailoring that only touches the header: assistants tend to reword the headline and stop. The error names
+ * the summary, bullet and skill blocks still unchanged so the assistant can send them in its next call.
+ */
+function requireBodyTailoring(original: unknown, tailored: unknown) {
+  const body = editableBlocks(original).filter((block) => block.section !== "header");
+  if (body.length === 0) return;
+  const after = new Map(editableBlocks(tailored).map((block) => [block.path, block.content]));
+  const changed = body.filter((block) => after.get(block.path) !== block.content);
+  const needed = Math.min(MIN_BODY_EDITS, body.length);
+  if (changed.length >= needed) return;
+  const untouched = body.filter((block) => after.get(block.path) === block.content).slice(0, 20);
+  throw new Error([
+    `Only ${changed.length} of ${body.length} blocks below the header were tailored; change at least ${needed}.`,
+    "Tailor the whole resume for this job: reword the summary, the bullets of each relevant entry and the skill lines,",
+    "using only facts already in the resume. Call save_tailored_resume again with all your edits (the header ones too).",
+    "Blocks not yet tailored:",
+    ...untouched.map((block) => `- ${block.path} (${block.section}): ${block.content.replace(/<[^>]*>/g, "").slice(0, 80)}`),
+  ].join("\n"));
 }

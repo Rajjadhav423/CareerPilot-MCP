@@ -180,6 +180,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
         rules: [
           "Tailor the whole resume, not just the headline: go through every textBlock (summary, each entry's bullets and descriptions, skill lines) and reword the ones that can match the job's language and priorities.",
           "Pass `edits`: [{ path, text }] for only the blocks you change, using paths from textBlocks. Blocks you leave out stay as they are.",
+          "A headline-only tailoring is refused: change at least 3 blocks below the header (summary, bullets, skill lines), and send all edits in one save_tailored_resume call.",
           "Allowed: reword the headline, summary, bullets, descriptions and skill lines toward the job's language, using only facts already in the resume; reorder skills within a line.",
           "Not allowed: new jobs, projects, employers, dates, skills, tools, metrics or claims. The name, contact details, links, employers and dates are locked.",
           saving,
