@@ -192,7 +192,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
       const result = { tailoredResumeId: saved.resume.id, title: saved.resume.title, created: saved.created, sourceResumeId: resumeId, changes: saved.changes };
       const drive = await context.backend.request<DriveStatus>("/drive/status");
       if (!drive.connected) {
-        return { ...result, drive: null, note: "The tailored resume is saved, but Google Drive isn't connected: ask the user to connect it in CareerPilot (Documents), then call save_tailored_resume again." };
+        return { ...result, drive: null, note: "The tailored resume is saved, but Google Drive isn't connected: ask the user to connect it in CareerPilot (Settings → Connections), then call save_tailored_resume again." };
       }
       const file = await saveResumeToDrive(context.backend, saved.resume, jobId);
       return {
