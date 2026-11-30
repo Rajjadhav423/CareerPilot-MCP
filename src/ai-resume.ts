@@ -1,6 +1,5 @@
 import type { BackendClient } from "./backend.js";
 import { applyEdits, editableBlocks, type TextEdit } from "./document-edits.js";
-import { groundingProblems } from "./grounding.js";
 
 /*
  * The assistant's own resume. Tailoring never changes the user's resumes: it rebuilds this one from the resume the
@@ -32,30 +31,32 @@ export async function sourceResume(backend: BackendClient, resumeId: string): Pr
 }
 
 /**
- * Writes the source resume plus the tailoring into the assistant's resume (creating it the first time) and returns
- * it with the changes made. Document resumes take text `edits`; form resumes take the full tailored `data`.
+ * The resume as the document it prints as. A form resume has none saved, so the backend builds it from the form in
+ * the resume's template: tailoring then edits text blocks of every resume, and anything not edited stays as it is.
  */
-export async function saveTailoredResume(backend: BackendClient, sourceId: string, tailoring: { edits?: TextEdit[] | null; data?: Record<string, unknown> | null })
+export async function resumeDocument(backend: BackendClient, resume: Resume): Promise<Record<string, unknown>> {
+  if (resume.document) return resume.document;
+  return backend.request<Record<string, unknown>>("/resumes/document", {
+    method: "POST", body: JSON.stringify({ templateId: resume.templateId, pageSize: resume.pageSize, data: resume.data }),
+  });
+}
+
+/**
+ * Writes the source resume plus the job's text `edits` into the assistant's resume (creating it the first time) and
+ * returns it with the changes made. Edits only replace text, so every section, entry and bullet is kept.
+ */
+export async function saveTailoredResume(backend: BackendClient, sourceId: string, edits: TextEdit[] | null | undefined)
   : Promise<{ resume: Resume; created: boolean; changes: Change[] }> {
   const source = await sourceResume(backend, sourceId);
-  let content: { data: unknown; document: Record<string, unknown> | null };
-  let changes: Change[];
-  if (source.document) {
-    if (!tailoring.edits?.length) throw new Error("This resume is a document: pass `edits` with paths from tailor_resume_for_job, not `data`.");
-    const document = applyEdits(source.document, tailoring.edits);
-    // The form copy rides along unchecked: a resume with a document prints its document
-    content = { data: source.data, document };
-    const before = new Map(editableBlocks(source.document).map((block) => [block.path, block.content]));
-    changes = editableBlocks(document)
-      .filter((block) => before.get(block.path) !== block.content)
-      .map((block) => ({ path: block.path, before: before.get(block.path) ?? "", after: block.content }));
-  } else {
-    if (!tailoring.data) throw new Error("This resume is a form: pass the full tailored `data`.");
-    const problems = groundingProblems(source.data, tailoring.data);
-    if (problems.length > 0) throw new Error(`The tailored resume adds facts that are not in the original:\n- ${problems.join("\n- ")}`);
-    content = { data: tailoring.data, document: null };
-    changes = [{ path: "data", before: "the original resume", after: "the tailored resume data" }];
-  }
+  if (!edits?.length) throw new Error("Pass `edits`: [{ path, text }] with paths from tailor_resume_for_job.");
+  const original = await resumeDocument(backend, source);
+  const document = applyEdits(original, edits);
+  // The form copy rides along unchanged: a resume with a document prints its document
+  const content = { data: source.data, document };
+  const before = new Map(editableBlocks(original).map((block) => [block.path, block.content]));
+  const changes = editableBlocks(document)
+    .filter((block) => before.get(block.path) !== block.content)
+    .map((block) => ({ path: block.path, before: before.get(block.path) ?? "", after: block.content }));
 
   const existing = await findAiResume(backend);
   // Keeps a name the user gave it

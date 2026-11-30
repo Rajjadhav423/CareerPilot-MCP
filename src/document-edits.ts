@@ -6,7 +6,8 @@
  * A path is "<section id>/<child index>.<child index>…", e.g. "experience/1.2.0".
  * A block holds plain `text` or inline `html` (<b>, <i>, links); an edit replaces the same field, and the backend
  * validates the html when the suggestion is saved.
- * Locked: the name, contact line, section and entry titles (role, employer), dates, links, and saved details ({{…}}).
+ * Locked: the name, contact line, section and entry titles (role), the employer line, dates, links, and saved details
+ * ({{…}}).
  * Skill lines may only list skills that already appear somewhere in the resume.
  */
 
@@ -16,7 +17,7 @@ type Document = { sections?: { id?: string; nodes?: Node[] }[] };
 export type TextBlock = { path: string; section: string; format: "text" | "html"; content: string };
 export type TextEdit = { path: string; text: string };
 
-const LOCKED_ROLES = new Set(["name", "contact", "section-title", "entry-title", "date"]);
+const LOCKED_ROLES = new Set(["name", "contact", "section-title", "entry-title", "organization", "date"]);
 const LOCKED_CLASSES = /\b(row-date|date|contact|section-title|entry-title|name)\b/;
 const MAX_TEXT = 1500;
 
@@ -37,10 +38,15 @@ function walk(document: Document, visit: (path: string, section: string, node: N
   }
 }
 
-function editable(document: Document): Map<string, { section: string; node: Node }> {
-  const blocks = new Map<string, { section: string; node: Node }>();
+type Block = { section: string; node: Node; skills: boolean };
+
+function editable(document: Document): Map<string, Block> {
+  const blocks = new Map<string, Block>();
   walk(document, (path, section, node, ancestors) => {
-    if ((content(node) ?? "").trim() && !locked(node, ancestors)) blocks.set(path, { section, node });
+    if (!(content(node) ?? "").trim() || locked(node, ancestors)) return;
+    // A skill line's role may sit on the line itself or on the line holding its label and list
+    const skills = [node, ...ancestors].some((n) => n.role === "skill-group");
+    blocks.set(path, { section, node, skills });
   });
   return blocks;
 }
@@ -66,7 +72,7 @@ export function applyEdits(document: unknown, edits: TextEdit[]): Record<string,
     else if (text.length > MAX_TEXT) problems.push(`${edit.path}: longer than ${MAX_TEXT} characters.`);
     else if (text.includes("{{")) problems.push(`${edit.path}: placeholders like {{…}} can't be added.`);
     else {
-      const unknown = block.node.role === "skill-group" ? newSkills(text, known) : [];
+      const unknown = block.skills ? newSkills(text, known) : [];
       if (unknown.length > 0) problems.push(`${edit.path}: ${unknown.join(", ")} not in the original resume.`);
       else if (typeof block.node.html === "string") block.node.html = text;
       else block.node.text = text;
